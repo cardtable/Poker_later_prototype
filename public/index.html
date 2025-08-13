@@ -4,52 +4,232 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Poker Room MVP</title>
-  <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+  <script src="https://cdn.tailwindcss.com"></script>
   <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap');
+    
+    body {
+      font-family: 'Inter', sans-serif;
+      background: linear-gradient(135deg, #0f172a 0%, #1e293b 50%, #334155 100%);
+      min-height: 100vh;
+    }
+
+    .poker-table {
+      background: radial-gradient(ellipse at center, #047857 0%, #065f46 70%, #064e3b 100%);
+      border: 3px solid #78716c;
+      box-shadow: 
+        inset 0 0 20px rgba(0,0,0,0.15),
+        0 4px 16px rgba(0,0,0,0.25);
+    }
+
     .card {
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      border-radius: 1rem;
-      border: 2px solid #e2e8f0;
-      box-shadow: 0 2px 8px rgba(0,0,0,0.10);
-      background: white;
-      min-width: 44px;
-      min-height: 64px;
-      font-size: 1.35rem;
-      font-weight: 800;
-      margin: 0 0.35rem;
-      transition: transform 0.1s;
+      border-radius: 0.5rem;
+      border: 1px solid #e2e8f0;
+      box-shadow: 0 2px 6px rgba(0,0,0,0.1);
+      background: linear-gradient(145deg, #ffffff 0%, #f8fafc 100%);
+      min-width: 40px;
+      min-height: 56px;
+      font-size: 1.1rem;
+      font-weight: 700;
+      margin: 0 0.2rem;
+      transition: all 0.15s ease;
+      position: relative;
     }
+
     .card:hover {
-      transform: scale(1.08);
-      box-shadow: 0 4px 16px rgba(0,0,0,0.18);
+      transform: translateY(-2px) scale(1.02);
+      box-shadow: 0 4px 12px rgba(0,0,0,0.15);
     }
-    .club, .spade { color: #111; }
-    .diamond, .heart { color: #b91c1c; }
+
+    .card.hidden {
+      background: linear-gradient(145deg, #64748b 0%, #475569 100%);
+      color: #94a3b8;
+      border-color: #64748b;
+    }
+
+    .club, .spade { 
+      color: #1f2937;
+      text-shadow: 0 1px 2px rgba(0,0,0,0.1);
+    }
+    .diamond, .heart { 
+      color: #dc2626;
+      text-shadow: 0 1px 2px rgba(220,38,38,0.2);
+    }
+
     .chip {
       display: inline-flex;
       align-items: center;
       justify-content: center;
       border-radius: 9999px;
-      padding: 0.5rem 1.25rem;
-      font-size: 1rem;
+      padding: 0.25rem 0.75rem;
+      font-size: 0.8rem;
       font-weight: 600;
-      border: 1.5px solid #e2e8f0;
-      box-shadow: 0 2px 8px rgba(0,0,0,0.10);
-      margin: 0 0.5rem;
-      background: #f1f5f9;
+      border: 1px solid;
+      margin: 0 0.15rem;
+      transition: all 0.15s ease;
+      text-shadow: 0 1px 1px rgba(0,0,0,0.1);
+    }
+
+    .chip-green {
+      background: linear-gradient(145deg, #10b981 0%, #059669 100%);
+      border-color: #047857;
+      color: white;
+      box-shadow: 0 2px 8px rgba(16,185,129,0.3);
+    }
+
+    .chip-blue {
+      background: linear-gradient(145deg, #3b82f6 0%, #2563eb 100%);
+      border-color: #1d4ed8;
+      color: white;
+      box-shadow: 0 2px 8px rgba(59,130,246,0.3);
+    }
+
+    .chip-red {
+      background: linear-gradient(145deg, #ef4444 0%, #dc2626 100%);
+      border-color: #b91c1c;
+      color: white;
+      box-shadow: 0 2px 8px rgba(239,68,68,0.3);
+    }
+
+    .chip-yellow {
+      background: linear-gradient(145deg, #f59e0b 0%, #d97706 100%);
+      border-color: #b45309;
+      color: white;
+      box-shadow: 0 2px 8px rgba(245,158,11,0.3);
+    }
+
+    .player-seat {
+      background: rgba(255,255,255,0.95);
+      backdrop-filter: blur(10px);
+      border: 2px solid rgba(255,255,255,0.2);
+      transition: all 0.3s ease;
+    }
+
+    .player-seat.active {
+      border-color: #10b981;
+      box-shadow: 
+        0 0 12px rgba(16,185,129,0.3),
+        0 2px 12px rgba(0,0,0,0.1);
+      transform: scale(1.01);
+    }
+
+    .player-seat.folded {
+      opacity: 0.6;
+      filter: grayscale(0.5);
+    }
+
+    .dealer-button {
+      background: linear-gradient(145deg, #f59e0b 0%, #d97706 100%);
+      border: 2px solid #b45309;
+      color: white;
+      font-weight: 800;
+      text-shadow: 0 1px 2px rgba(0,0,0,0.2);
+      box-shadow: 0 2px 8px rgba(245,158,11,0.4);
+    }
+
+    .pot-display {
+      background: linear-gradient(145deg, #fbbf24 0%, #f59e0b 100%);
+      border: 2px solid #d97706;
+      color: #92400e;
+      font-weight: 700;
+      text-shadow: 0 1px 1px rgba(255,255,255,0.2);
+      box-shadow: 
+        0 2px 12px rgba(245,158,11,0.25),
+        inset 0 1px 2px rgba(255,255,255,0.15);
+    }
+
+    .action-btn {
+      transition: all 0.15s ease;
+      font-weight: 500;
+      letter-spacing: 0.25px;
+    }
+
+    .action-btn:hover {
+      transform: translateY(-1px);
+      box-shadow: 0 2px 8px rgba(0,0,0,0.15);
+    }
+
+    .action-btn.primary {
+      background: linear-gradient(145deg, #10b981 0%, #059669 100%);
+      border-color: #047857;
+      color: white;
+    }
+
+    .action-btn.secondary {
+      background: linear-gradient(145deg, #64748b 0%, #475569 100%);
+      border-color: #334155;
+      color: white;
+    }
+
+    .action-btn.danger {
+      background: linear-gradient(145deg, #ef4444 0%, #dc2626 100%);
+      border-color: #b91c1c;
+      color: white;
+    }
+
+    .glass-panel {
+      background: rgba(255,255,255,0.08);
+      backdrop-filter: blur(12px);
+      border: 1px solid rgba(255,255,255,0.15);
+    }
+
+    .community-cards {
+      background: rgba(0,0,0,0.2);
+      border-radius: 1rem;
+      padding: 1rem;
+      backdrop-filter: blur(10px);
+    }
+
+    @keyframes dealCard {
+      from {
+        transform: translateY(-100px) rotate(180deg);
+        opacity: 0;
+      }
+      to {
+        transform: translateY(0) rotate(0deg);
+        opacity: 1;
+      }
+    }
+
+    .card.dealing {
+      animation: dealCard 0.5s ease-out;
+    }
+
+    @keyframes chipMove {
+      0% { transform: scale(1); }
+      50% { transform: scale(1.1); }
+      100% { transform: scale(1); }
+    }
+
+    .chip.animate {
+      animation: chipMove 0.3s ease-in-out;
     }
   </style>
 </head>
-<body class="min-h-screen bg-slate-50 text-slate-900">
-  <div class="max-w-6xl mx-auto p-4">
-    <header class="flex items-center justify-between">
-      <h1 class="text-2xl font-bold">Poker Room <span class="text-slate-500 text-base">(MVP)</span></h1>
-      <a href="https://" class="text-sm text-slate-400" onclick="location.reload(); return false;">Reset</a>
+<body class="min-h-screen text-white">
+  <div class="min-h-screen flex flex-col">
+    <header class="flex items-center justify-between p-3 flex-shrink-0">
+      <div class="flex items-center space-x-3">
+        <div class="w-8 h-8 bg-gradient-to-br from-yellow-400 to-orange-500 rounded-lg flex items-center justify-center">
+          <span class="text-lg">♠</span>
+        </div>
+        <div>
+          <h1 class="text-xl font-bold bg-gradient-to-r from-yellow-400 to-orange-500 bg-clip-text text-transparent">
+            Poker Room
+          </h1>
+          <p class="text-slate-400 text-xs">Multiplayer poker experience</p>
+        </div>
+      </div>
+      <button onclick="location.reload()" class="glass-panel px-3 py-1.5 rounded text-xs hover:bg-white/20 transition-all">
+        New Session
+      </button>
     </header>
 
-    <div id="screen" class="mt-4"></div>
+    <div id="screen" class="flex-1"></div>
   </div>
 
   <script src="/client.js"></script>

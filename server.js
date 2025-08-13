@@ -21,13 +21,13 @@ function genRoomCode() {
 }
 
 // ------------------ Poker helpers ------------------
-const SUITS = ['♣','♦','♥','♠'];
-const RANKS = [2,3,4,5,6,7,8,9,10,11,12,13,14]; // 11=J, 12=Q, 13=K, 14=A
+const SUITS = ['♣', '♦', '♥', '♠'];
+const RANKS = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]; // 11=J, 12=Q, 13=K, 14=A
 
 function createDeck() {
   const deck = [];
   for (let s = 0; s < 4; s++) {
-    for (let r of RANKS) deck.push({r, s});
+    for (let r of RANKS) deck.push({ r, s });
   }
   // shuffle (Fisher-Yates)
   for (let i = deck.length - 1; i > 0; i--) {
@@ -38,25 +38,25 @@ function createDeck() {
 }
 
 function cardToString(c) {
-  const rankStr = c.r <= 10 ? String(c.r) : ({11:'J',12:'Q',13:'K',14:'A'})[c.r];
+  const rankStr = c.r <= 10 ? String(c.r) : ({ 11: 'J', 12: 'Q', 13: 'K', 14: 'A' })[c.r];
   return rankStr + SUITS[c.s];
 }
 
 function rankCounts(cards) {
   const m = new Map();
-  for (const c of cards) m.set(c.r, (m.get(c.r)||0)+1);
+  for (const c of cards) m.set(c.r, (m.get(c.r) || 0) + 1);
   return m; // rank -> count
 }
 
 function suitGroups(cards) {
-  const g = [[],[],[],[]];
+  const g = [[], [], [], []];
   for (const c of cards) g[c.s].push(c);
   return g; // array of arrays by suit
 }
 
 function uniqueSortedRanksDesc(cards) {
   const set = new Set(cards.map(c => c.r));
-  const arr = Array.from(set).sort((a,b)=>b-a);
+  const arr = Array.from(set).sort((a, b) => b - a);
   // Ace-low helper: use 1 to catch A-2-3-4-5 straights
   if (arr[0] === 14) arr.push(1);
   return arr;
@@ -67,7 +67,7 @@ function findStraightHigh(ranksDescUnique) {
   let run = 1;
   for (let i = 0; i < ranksDescUnique.length - 1; i++) {
     const a = ranksDescUnique[i];
-    const b = ranksDescUnique[i+1];
+    const b = ranksDescUnique[i + 1];
     if (a === b) continue; // already unique
     if (a === b + 1) {
       run++;
@@ -80,7 +80,7 @@ function findStraightHigh(ranksDescUnique) {
 }
 
 function topNByRank(cards, n) {
-  return [...cards].sort((a,b)=> b.r - a.r).slice(0, n);
+  return [...cards].sort((a, b) => b.r - a.r).slice(0, n);
 }
 
 function evaluateBest7(cards7) {
@@ -103,16 +103,16 @@ function evaluateBest7(cards7) {
   // Rank counts for pairs/trips/quads
   const rc = rankCounts(cards7);
   const groups = {};
-  for (const [r,cnt] of rc.entries()) {
+  for (const [r, cnt] of rc.entries()) {
     if (!groups[cnt]) groups[cnt] = [];
     groups[cnt].push(r);
   }
-  for (const k in groups) groups[k].sort((a,b)=>b-a);
+  for (const k in groups) groups[k].sort((a, b) => b - a);
 
   // Quads
   if (groups[4] && groups[4].length) {
     const quad = groups[4][0];
-    const kicker = Math.max(...ranksDesc.filter(r=>r!==quad));
+    const kicker = Math.max(...ranksDesc.filter(r => r !== quad));
     return { cat: 7, tiebreak: [quad, kicker] };
   }
 
@@ -127,7 +127,7 @@ function evaluateBest7(cards7) {
 
   // Flush
   if (flushSuit) {
-    const top5 = topNByRank(flushSuit, 5).map(c=>c.r);
+    const top5 = topNByRank(flushSuit, 5).map(c => c.r);
     return { cat: 5, tiebreak: top5 };
   }
 
@@ -139,33 +139,33 @@ function evaluateBest7(cards7) {
   // Trips
   if (hasTrips) {
     const trip = groups[3][0];
-    const kickers = ranksDesc.filter(r=>r!==trip).slice(0,2);
+    const kickers = ranksDesc.filter(r => r !== trip).slice(0, 2);
     return { cat: 3, tiebreak: [trip, ...kickers] };
   }
 
   // Two Pair
   if (groups[2] && groups[2].length >= 2) {
-    const [p1,p2] = groups[2].slice(0,2);
-    const kicker = ranksDesc.filter(r=>r!==p1 && r!==p2)[0];
+    const [p1, p2] = groups[2].slice(0, 2);
+    const kicker = ranksDesc.filter(r => r !== p1 && r !== p2)[0];
     return { cat: 2, tiebreak: [p1, p2, kicker] };
   }
 
   // One Pair
   if (groups[2] && groups[2].length === 1) {
     const p = groups[2][0];
-    const kickers = ranksDesc.filter(r=>r!==p).slice(0,3);
+    const kickers = ranksDesc.filter(r => r !== p).slice(0, 3);
     return { cat: 1, tiebreak: [p, ...kickers] };
   }
 
   // High Card
-  return { cat: 0, tiebreak: ranksDesc.slice(0,5) };
+  return { cat: 0, tiebreak: ranksDesc.slice(0, 5) };
 }
 
 function compareHands(a, b) {
   if (a.cat !== b.cat) return a.cat - b.cat;
   const L = Math.max(a.tiebreak.length, b.tiebreak.length);
   for (let i = 0; i < L; i++) {
-    const av = a.tiebreak[i]||0, bv = b.tiebreak[i]||0;
+    const av = a.tiebreak[i] || 0, bv = b.tiebreak[i] || 0;
     if (av !== bv) return av - bv;
   }
   return 0;
@@ -189,7 +189,8 @@ function defaultRoom(code, ownerId) {
     minRaise: 20,
     bets: [],
     acted: [],
-    currentPlayerIndex: -1
+    currentPlayerIndex: -1,
+    messages: [] // chat messages
   };
 }
 
@@ -219,7 +220,7 @@ function activePlayers(room) {
 }
 
 function resetBetsActed(room) {
-  room.bets = room.players.map(_=>0);
+  room.bets = room.players.map(_ => 0);
   room.acted = room.players.map(p => p.folded || p.allIn ? true : false);
   room.currentBet = 0;
   room.minRaise = room.bigBlind;
@@ -322,7 +323,7 @@ function toPublicState(room, forSocketId) {
       connected: p.connected,
       folded: p.folded,
       allIn: p.allIn,
-      hand: (p.socketId === forSocketId || room.stage === 'showdown' || room.stage === 'handOver') ? p.hand.map(cardToString) : ['??','??']
+      hand: (p.socketId === forSocketId || room.stage === 'showdown' || room.stage === 'handOver') ? p.hand.map(cardToString) : ['??', '??']
     })),
     pot: room.pot,
     community: room.community.map(cardToString),
@@ -333,7 +334,8 @@ function toPublicState(room, forSocketId) {
     minRaise: room.minRaise,
     bets: room.bets,
     acted: room.acted,
-    currentPlayerIndex: room.currentPlayerIndex
+    currentPlayerIndex: room.currentPlayerIndex,
+    messages: room.messages.slice(-50) // last 50 messages
   };
 }
 
@@ -361,14 +363,14 @@ function awardPotSimple(room) {
     const seven = x.p.hand.concat(room.community);
     return { idx: x.idx, eval: evaluateBest7(seven) };
   });
-  results.sort((a,b)=> compareHands(a.eval,b.eval)).reverse();
+  results.sort((a, b) => compareHands(a.eval, b.eval)).reverse();
   const best = results[0].eval;
-  const winners = results.filter(r => compareHands(r.eval, best) === 0).map(r=>r.idx);
+  const winners = results.filter(r => compareHands(r.eval, best) === 0).map(r => r.idx);
   const share = Math.floor(room.pot / winners.length);
   let remainder = room.pot - share * winners.length;
   for (const idx of winners) {
-    room.players[idx].stack += share + (remainder>0?1:0);
-    if (remainder>0) remainder--;
+    room.players[idx].stack += share + (remainder > 0 ? 1 : 0);
+    if (remainder > 0) remainder--;
   }
   room.pot = 0;
   room.stage = 'handOver';
@@ -405,7 +407,7 @@ io.on('connection', (socket) => {
     const code = genRoomCode();
     const room = defaultRoom(code, socket.id);
     rooms.set(code, room);
-    const player = { id: socket.id, socketId: socket.id, name: name?.trim()||'Player', stack: buyInCents|0, hand: [], folded:false, allIn:false, connected:true };
+    const player = { id: socket.id, socketId: socket.id, name: name?.trim() || 'Player', stack: buyInCents | 0, hand: [], folded: false, allIn: false, connected: true };
     room.players.push(player);
     socket.join(code);
     broadcastRoom(room);
@@ -413,17 +415,17 @@ io.on('connection', (socket) => {
 
   // join room
   socket.on('joinRoom', ({ code, name, buyInCents }) => {
-    const room = rooms.get((code||'').toUpperCase());
+    const room = rooms.get((code || '').toUpperCase());
     if (!room) return socket.emit('errorMsg', 'Room not found');
     if (room.stage !== 'lobby') return socket.emit('errorMsg', 'Game already started');
-    const player = { id: socket.id, socketId: socket.id, name: name?.trim()||'Player', stack: buyInCents|0, hand: [], folded:false, allIn:false, connected:true };
+    const player = { id: socket.id, socketId: socket.id, name: name?.trim() || 'Player', stack: buyInCents | 0, hand: [], folded: false, allIn: false, connected: true };
     room.players.push(player);
     socket.join(room.code);
     broadcastRoom(room);
   });
 
   socket.on('setVariant', ({ code, variant }) => {
-    const room = rooms.get((code||'').toUpperCase());
+    const room = rooms.get((code || '').toUpperCase());
     if (!room) return;
     if (room.ownerId !== socket.id) return;
     if (room.stage !== 'lobby') return;
@@ -432,15 +434,15 @@ io.on('connection', (socket) => {
   });
 
   socket.on('setBlinds', ({ code, smallBlind, bigBlind }) => {
-    const room = rooms.get((code||'').toUpperCase());
+    const room = rooms.get((code || '').toUpperCase());
     if (!room || room.ownerId !== socket.id || room.stage !== 'lobby') return;
-    room.smallBlind = Math.max(1, smallBlind|0);
-    room.bigBlind = Math.max(room.smallBlind*2, bigBlind|0);
+    room.smallBlind = Math.max(1, smallBlind | 0);
+    room.bigBlind = Math.max(room.smallBlind * 2, bigBlind | 0);
     broadcastRoom(room);
   });
 
   socket.on('startGame', ({ code }) => {
-    const room = rooms.get((code||'').toUpperCase());
+    const room = rooms.get((code || '').toUpperCase());
     if (!room) return;
     if (room.ownerId !== socket.id) return;
     if (room.players.length < 2) return socket.emit('errorMsg', 'Need at least 2 players');
@@ -449,7 +451,7 @@ io.on('connection', (socket) => {
   });
 
   socket.on('playerAction', ({ code, action, amount }) => {
-    const room = rooms.get((code||'').toUpperCase());
+    const room = rooms.get((code || '').toUpperCase());
     if (!room) return;
     const i = findPlayerIndex(room, socket.id);
     if (i < 0) return;
@@ -472,7 +474,7 @@ io.on('connection', (socket) => {
       room.acted[i] = true;
     } else if (action === 'bet' || action === 'raise') {
       const minNeeded = (room.currentBet === 0 ? room.bigBlind : room.minRaise);
-      let add = Math.max(minNeeded, amount|0);
+      let add = Math.max(minNeeded, amount | 0);
       add = Math.min(add, p.stack);
       // pay toCall first, then raise add
       const totalPay = toCall + add;
@@ -490,7 +492,7 @@ io.on('connection', (socket) => {
       room.currentBet = newBet;
       if (p.stack === 0) p.allIn = true;
       // reset acted for others who are still eligible
-      room.acted = room.players.map((pl, idx) => (idx===i || pl.folded || pl.allIn) ? true : false);
+      room.acted = room.players.map((pl, idx) => (idx === i || pl.folded || pl.allIn) ? true : false);
     } else {
       return; // unknown action
     }
@@ -503,12 +505,40 @@ io.on('connection', (socket) => {
   });
 
   socket.on('nextHand', ({ code }) => {
-    const room = rooms.get((code||'').toUpperCase());
+    const room = rooms.get((code || '').toUpperCase());
     if (!room) return;
     if (room.ownerId !== socket.id) return;
     if (room.stage !== 'handOver') return;
     beginHand(room);
     broadcastRoom(room);
+  });
+
+  // chat message
+  socket.on('sendMessage', ({ code, message }) => {
+    const room = rooms.get((code || '').toUpperCase());
+    if (!room) return;
+    const player = room.players.find(p => p.socketId === socket.id);
+    if (!player) return;
+
+    const msg = message?.trim();
+    if (!msg || msg.length > 200) return; // basic validation
+
+    const chatMessage = {
+      id: Date.now() + Math.random(),
+      playerName: player.name,
+      playerId: player.id,
+      message: msg,
+      timestamp: Date.now()
+    };
+
+    room.messages.push(chatMessage);
+    // Keep only last 100 messages
+    if (room.messages.length > 100) {
+      room.messages = room.messages.slice(-100);
+    }
+
+    // Broadcast to all players in room
+    io.to(room.code).emit('newMessage', chatMessage);
   });
 
   socket.on('disconnect', () => {
