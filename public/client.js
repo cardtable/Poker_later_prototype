@@ -15,6 +15,17 @@ socket.on('newMessage', (msg) => {
   if (messages.length > 50) messages = messages.slice(-50);
   updateChat();
 });
+// Join approval flow events
+socket.on('joinWaiting', ({ code }) => {
+  alert(`Join request sent to host for room ${code}. Waiting for approval...`);
+});
+socket.on('joinApproved', ({ code, state: approvedState }) => {
+  state = approvedState;
+  render();
+});
+socket.on('joinRejected', ({ code }) => {
+  alert(`Your request to join room ${code} was rejected by the host.`);
+});
 
 function cents(n) { return '$' + (n / 100).toFixed(2); }
 function suitClass(sym) { return sym === '♣' ? 'club' : sym === '♠' ? 'spade' : sym === '♦' ? 'diamond' : 'heart'; }
@@ -189,7 +200,7 @@ function bindIntro() {
     const name = document.getElementById('nameJ').value || 'Player';
     const buyInCents = Math.round(parseFloat(document.getElementById('buyinJ').value || '20') * 100);
     my.name = name; my.buyInCents = buyInCents; my.code = code;
-    socket.emit('joinRoom', { code, name, buyInCents });
+    socket.emit('requestJoin', { code, name, buyInCents });
   };
 }
 
@@ -227,6 +238,30 @@ function lobbyScreen(s) {
           </div>
         </div>
 
+        ${s.ownerId === socket.id && s.pendingRequests && s.pendingRequests.length ? `
+        <div class="mb-6">
+          <h3 class="text-lg font-bold mb-3 text-slate-200">Join Requests (${s.pendingRequests.length})</h3>
+          <div class="space-y-2">
+            ${s.pendingRequests.map(r => `
+            <div class="player-seat p-3 rounded-xl flex items-center justify-between">
+              <div class="flex items-center gap-2">
+                <div class="w-8 h-8 bg-gradient-to-br from-emerald-400 to-teal-500 rounded-full flex items-center justify-center text-white font-bold mr-1 text-sm">
+                  ${r.name.charAt(0).toUpperCase()}
+                </div>
+                <div>
+                  <div class="font-semibold text-slate-800 text-sm">${r.name}</div>
+                  <div class="text-xs text-slate-600">Buy-in: ${cents(r.buyInCents)}</div>
+                </div>
+              </div>
+              <div class="flex items-center gap-2">
+                <button class="action-btn primary border px-2 py-1 rounded text-xs" data-approve="${r.id}">Approve</button>
+                <button class="action-btn danger border px-2 py-1 rounded text-xs" data-reject="${r.id}">Reject</button>
+              </div>
+            </div>
+            `).join('')}
+          </div>
+        </div>` : ''}
+
         <div class="mb-6">
           <h3 class="text-lg font-bold mb-3 text-slate-200">Players (${s.players.length})</h3>
           <div class="grid md:grid-cols-2 lg:grid-cols-3 gap-3">
@@ -263,12 +298,23 @@ function lobbyScreen(s) {
               <option value="holdem" ${s.variant === 'holdem' ? 'selected' : ''}>Texas Hold'em</option>
               <option value="omaha" ${s.variant === 'omaha' ? 'selected' : ''}>Omaha (4 cards)</option>
               <option value="5cardomaha" ${s.variant === '5cardomaha' ? 'selected' : ''}>5 Card Omaha</option>
+              <option value="dealersChoice" ${s.variant === 'dealersChoice' ? 'selected' : ''}>Dealer's Choice</option>
             </select>
           </div>
           
           <button id="startBtn" class="action-btn primary border px-4 py-2 rounded font-medium text-sm ${s.ownerId === socket.id && s.players.length >= 2 ? '' : 'opacity-50 cursor-not-allowed'}">
             ${s.players.length < 2 ? `Need ${2 - s.players.length} more player${2 - s.players.length > 1 ? 's' : ''}` : 'Start Game'}
           </button>
+        </div>
+
+        <div class="mt-4 glass-panel p-3 rounded">
+          <div class="flex items-center gap-3">
+            <label class="text-slate-300 font-medium text-sm">7-2 Bounty:</label>
+            <input id="bntyEnable" type="checkbox" ${s.sevenTwoBounty?.enabled && s.ownerId === socket.id ? 'checked' : ''} ${s.ownerId === socket.id ? '' : 'disabled'} />
+            <label class="text-slate-300 text-sm">Amount</label>
+            <input id="bntyAmt" type="number" min="0" class="w-24 bg-white/10 border border-white/20 rounded px-2 py-1 text-white text-center text-sm" value="${s.sevenTwoBounty?.amountCents ?? 100}" ${s.ownerId === socket.id ? '' : 'disabled'} />
+            <button id="bntySave" class="action-btn secondary border px-3 py-1 rounded text-xs ${s.ownerId === socket.id ? '' : 'opacity-50 cursor-not-allowed'}">Save</button>
+          </div>
         </div>
       </div>
     </div>
@@ -285,8 +331,29 @@ function bindLobby() {
     const bigBlind = parseInt(document.getElementById('bb').value || '20', 10);
     socket.emit('setBlinds', { code: s.code, smallBlind, bigBlind });
   };
+  const bntySave = document.getElementById('bntySave');
+  if (bntySave) bntySave.onclick = () => {
+    const enabled = !!document.getElementById('bntyEnable').checked;
+    const amountCents = Math.max(0, parseInt(document.getElementById('bntyAmt').value || '100', 10));
+    socket.emit('setSevenTwoBounty', { code: s.code, enabled, amountCents });
+  };
   const startBtn = document.getElementById('startBtn');
   if (startBtn) startBtn.onclick = () => socket.emit('startGame', { code: s.code });
+  // bind approve/reject for host
+  if (s.ownerId === socket.id) {
+    document.querySelectorAll('[data-approve]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const requesterId = btn.getAttribute('data-approve');
+        socket.emit('approveJoin', { code: s.code, requesterId });
+      });
+    });
+    document.querySelectorAll('[data-reject]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const requesterId = btn.getAttribute('data-reject');
+        socket.emit('rejectJoin', { code: s.code, requesterId });
+      });
+    });
+  }
 }
 
 function tableScreen(s) {
@@ -385,23 +452,47 @@ function tableScreen(s) {
           </div>
           <div class="text-center">
             <div class="text-base font-bold text-white mb-1">${streetTitle}</div>
-            <div class="pot-display px-3 py-1 rounded text-sm font-bold">
-              ${chipSpan(s.pot)}
-            </div>
           </div>
-          <div class="glass-panel px-2 py-1 rounded">
-            <div class="text-white/80 text-xs">Blinds ${chipSpan(s.smallBlind)}/${chipSpan(s.bigBlind)}</div>
+          <div class="flex items-center gap-2">
+            <div class="glass-panel px-2 py-1 rounded">
+              <div class="text-white/80 text-xs">Blinds ${chipSpan(s.smallBlind)}/${chipSpan(s.bigBlind)}</div>
+            </div>
+            ${s.ownerId === socket.id ? `
+            <div class="glass-panel px-2 py-1 rounded flex items-center gap-1">
+              <label class="text-white/80 text-xs">Next:</label>
+              <select id="variantInGame" class="bg-white/10 border border-white/20 rounded px-2 py-0.5 text-white text-xs">
+                <option value="holdem" ${s.variant === 'holdem' ? 'selected' : ''}>Hold'em</option>
+                <option value="omaha" ${s.variant === 'omaha' ? 'selected' : ''}>Omaha</option>
+                <option value="5cardomaha" ${s.variant === '5cardomaha' ? 'selected' : ''}>5-Card Omaha</option>
+                <option value="dealersChoice" ${s.variant === 'dealersChoice' ? 'selected' : ''}>Dealer's Choice</option>
+              </select>
+            </div>` : ''}
           </div>
         </div>
 
         <!-- Poker Table -->
         <div class="poker-table rounded-2xl p-4 flex-1 flex flex-col justify-center">
+          ${s.stage === 'chooseVariant' ? `
+          <div class="mb-3 text-center">
+            <div class="text-sm text-white/90 mb-2">Dealer's Choice: ${s.players[s.dealerIndex]?.name || 'Dealer'} chooses a variant for this hand.</div>
+            ${socket.id === s.players[s.dealerIndex]?.id ? `
+            <div class="inline-flex items-center gap-2">
+              <select id="dealerChoiceTable" class="bg-white/10 border border-white/20 rounded px-3 py-1 text-white text-sm">
+                <option value="holdem">Texas Hold'em</option>
+                <option value="omaha">Omaha (4 cards)</option>
+                <option value="5cardomaha">5 Card Omaha</option>
+              </select>
+              <button id="chooseVariantBtnTable" class="action-btn primary border px-3 py-1 rounded text-xs">Deal Hand</button>
+            </div>` : `
+            <div class="text-xs text-white/80">Waiting for dealer to choose...</div>
+            `}
+          </div>` : ''}
           <!-- Community Cards -->
           <div class="community-cards text-center">
-            <div class="text-white/80 text-xs mb-2 uppercase tracking-wide">Community Cards</div>
             <div class="flex justify-center">
               ${cardSpan(s.community, getNewCardIndex(s.community.length))}
             </div>
+            <div class="mt-2 text-sm font-bold">Pot: ${chipSpan(s.pot)}</div>
           </div>
         </div>
       </div>
@@ -488,6 +579,10 @@ function bindTable() {
   updateChat();
 
   const root = document.getElementById('screen');
+  const variantSel = document.getElementById('variantInGame');
+  if (variantSel) {
+    variantSel.onchange = () => socket.emit('setVariant', { code: s.code, variant: variantSel.value });
+  }
   root.querySelectorAll('[data-act]').forEach(btn => {
     btn.addEventListener('click', () => {
       const act = btn.getAttribute('data-act');

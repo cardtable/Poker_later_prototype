@@ -12,6 +12,17 @@ const PORT = process.env.PORT || 3000;
 
 // ------------------ In-memory store ------------------
 const rooms = new Map(); // code -> { code, ownerId, players:[], stage, ... }
+const ALLOWED_VARIANTS = ['holdem', 'omaha', '5cardomaha', 'dealersChoice'];
+
+// ------------------ Validation helpers ------------------
+function normalizeBuyInCents(value) {
+  // Accept numbers or numeric strings; return integer cents > 0, else null
+  const n = Number(value);
+  if (!Number.isFinite(n)) return null;
+  const cents = Math.round(n);
+  if (!Number.isFinite(cents) || cents <= 0) return null;
+  return cents;
+}
 
 function genRoomCode() {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -176,9 +187,12 @@ function defaultRoom(code, ownerId) {
   return {
     code,
     ownerId,
-    variant: 'holdem',
-    stage: 'lobby', // lobby | preflop | flop | turn | river | showdown | handOver
+    variant: 'holdem', // default/next-hand variant; can be 'dealersChoice'
+    handVariant: null, // actual variant for current hand
+    stage: 'lobby', // lobby | chooseVariant | preflop | flop | turn | river | showdown | handOver
     players: [], // {id, socketId, name, stack, hand:[], folded, allIn, connected:true}
+    pending: [], // {id, name, buyInCents}
+    sevenTwoBounty: { enabled: false, amountCents: 100 },
     deck: [],
     community: [],
     pot: 0, // cents
@@ -243,7 +257,12 @@ function dealHoleCards(room, count) {
   }
 }
 
-function beginHand(room) {
+function prepareNextDealer(room) {
+  room.dealerIndex = (room.dealerIndex + 1 + room.players.length) % room.players.length;
+}
+
+function beginHandWithVariant(room, chosenVariant, rotateDealer) {
+  room.handVariant = chosenVariant;
   room.stage = 'preflop';
   room.deck = createDeck();
   room.community = [];
@@ -255,13 +274,12 @@ function beginHand(room) {
   }
   resetBetsActed(room);
 
-  // rotate dealer
-  room.dealerIndex = (room.dealerIndex + 1 + room.players.length) % room.players.length;
+  if (rotateDealer) prepareNextDealer(room);
 
   // deal
   let hole = 2;
-  if (room.variant === 'omaha') hole = 4;
-  else if (room.variant === '5cardomaha') hole = 5;
+  if (room.handVariant === 'omaha') hole = 4;
+  else if (room.handVariant === '5cardomaha') hole = 5;
   dealHoleCards(room, hole);
 
   // blinds
@@ -315,7 +333,9 @@ function toPublicState(room, forSocketId) {
     code: room.code,
     ownerId: room.ownerId,
     variant: room.variant,
+    handVariant: room.handVariant,
     stage: room.stage,
+    sevenTwoBounty: room.sevenTwoBounty,
     players: room.players.map(p => ({
       id: p.id,
       name: p.name,
@@ -325,6 +345,7 @@ function toPublicState(room, forSocketId) {
       allIn: p.allIn,
       hand: (p.socketId === forSocketId || room.stage === 'showdown' || room.stage === 'handOver') ? p.hand.map(cardToString) : ['??', '??']
     })),
+    pendingRequests: (forSocketId === room.ownerId) ? room.pending.map(r => ({ id: r.id, name: r.name, buyInCents: r.buyInCents })) : undefined,
     pot: room.pot,
     community: room.community.map(cardToString),
     dealerIndex: room.dealerIndex,
@@ -356,6 +377,7 @@ function awardPotSimple(room) {
     live[0].p.stack += room.pot;
     room.pot = 0;
     room.stage = 'handOver';
+    // 7-2 bounty does not apply if no showdown
     return;
   }
   // showdown
@@ -373,6 +395,34 @@ function awardPotSimple(room) {
     if (remainder > 0) remainder--;
   }
   room.pot = 0;
+  // Apply 7-2 bounty for Hold'em if enabled: opponents pay winner who showed 7-2 offsuit
+  if (room.sevenTwoBounty?.enabled && room.handVariant === 'holdem') {
+    const bounty = Math.max(0, room.sevenTwoBounty.amountCents | 0);
+    if (bounty > 0) {
+      // Identify winners who have exactly two hole cards 7 and 2 with different suits
+      const sevenTwoWinners = winners.filter(wIdx => {
+        const hand = room.players[wIdx].hand || [];
+        if (hand.length !== 2) return false;
+        const r1 = hand[0].r, r2 = hand[1].r;
+        const s1 = hand[0].s, s2 = hand[1].s;
+        const ranks = [r1, r2].sort((a,b)=>a-b).join(',');
+        const is72 = ranks === '2,7';
+        const offsuit = s1 !== s2;
+        return is72 && offsuit;
+      });
+      for (const wIdx of sevenTwoWinners) {
+        for (let i = 0; i < room.players.length; i++) {
+          if (i === wIdx) continue;
+          const payer = room.players[i];
+          const pay = Math.min(bounty, payer.stack);
+          if (pay > 0) {
+            payer.stack -= pay;
+            room.players[wIdx].stack += pay;
+          }
+        }
+      }
+    }
+  }
   room.stage = 'handOver';
 }
 
@@ -407,29 +457,112 @@ io.on('connection', (socket) => {
     const code = genRoomCode();
     const room = defaultRoom(code, socket.id);
     rooms.set(code, room);
-    const player = { id: socket.id, socketId: socket.id, name: name?.trim() || 'Player', stack: buyInCents | 0, hand: [], folded: false, allIn: false, connected: true };
+    const normalized = normalizeBuyInCents(buyInCents);
+    if (normalized === null) return socket.emit('errorMsg', 'Invalid buy-in amount');
+    const player = { id: socket.id, socketId: socket.id, name: name?.trim() || 'Player', stack: normalized, hand: [], folded: false, allIn: false, connected: true };
     room.players.push(player);
     socket.join(code);
     broadcastRoom(room);
   });
 
-  // join room
-  socket.on('joinRoom', ({ code, name, buyInCents }) => {
+  // request to join room (requires host approval)
+  socket.on('requestJoin', ({ code, name, buyInCents }) => {
     const room = rooms.get((code || '').toUpperCase());
     if (!room) return socket.emit('errorMsg', 'Room not found');
     if (room.stage !== 'lobby') return socket.emit('errorMsg', 'Game already started');
-    const player = { id: socket.id, socketId: socket.id, name: name?.trim() || 'Player', stack: buyInCents | 0, hand: [], folded: false, allIn: false, connected: true };
-    room.players.push(player);
-    socket.join(room.code);
-    broadcastRoom(room);
+    const normalized = normalizeBuyInCents(buyInCents);
+    if (normalized === null) return socket.emit('errorMsg', 'Invalid buy-in amount');
+    // prevent duplicates
+    const alreadyIn = room.players.some(p => p.id === socket.id);
+    const alreadyPending = room.pending.some(p => p.id === socket.id);
+    if (alreadyIn) return socket.emit('errorMsg', 'You are already in the room');
+    if (alreadyPending) return;
+    const req = { id: socket.id, name: name?.trim() || 'Player', buyInCents: normalized };
+    room.pending.push(req);
+    // notify host (owner)
+    io.to(room.ownerId).emit('joinRequested', { code: room.code, requester: req });
+    // optionally confirm to requester
+    socket.emit('joinWaiting', { code: room.code });
+    // update host state to show pending list
+    const hostState = toPublicState(room, room.ownerId);
+    io.to(room.ownerId).emit('roomUpdated', hostState);
   });
 
-  socket.on('setVariant', ({ code, variant }) => {
+  // host approves a pending join
+  socket.on('approveJoin', ({ code, requesterId }) => {
+    const room = rooms.get((code || '').toUpperCase());
+    if (!room) return;
+    if (room.ownerId !== socket.id) return; // only host
+    if (room.stage !== 'lobby') return;
+    const idx = room.pending.findIndex(p => p.id === requesterId);
+    if (idx < 0) return;
+    const req = room.pending.splice(idx, 1)[0];
+    // create player and add
+    const normalized = normalizeBuyInCents(req.buyInCents);
+    if (normalized === null) return; // should not happen; silently drop
+    const player = { id: req.id, socketId: req.id, name: req.name, stack: normalized, hand: [], folded: false, allIn: false, connected: true };
+    room.players.push(player);
+    // join their socket to the room
+    const target = io.sockets.sockets.get(requesterId);
+    if (target) {
+      target.join(room.code);
+      // send immediate state to the approved player
+      const stateForPlayer = toPublicState(room, requesterId);
+      io.to(requesterId).emit('joinApproved', { code: room.code, state: stateForPlayer });
+    }
+    // broadcast updated room to all current players (including new one next time)
+    broadcastRoom(room);
+    // also update host to reflect pending change (in case no players yet)
+    const hostState = toPublicState(room, room.ownerId);
+    io.to(room.ownerId).emit('roomUpdated', hostState);
+  });
+
+  // host rejects a pending join
+  socket.on('rejectJoin', ({ code, requesterId }) => {
     const room = rooms.get((code || '').toUpperCase());
     if (!room) return;
     if (room.ownerId !== socket.id) return;
     if (room.stage !== 'lobby') return;
+    const idx = room.pending.findIndex(p => p.id === requesterId);
+    if (idx < 0) return;
+    const req = room.pending.splice(idx, 1)[0];
+    io.to(req.id).emit('joinRejected', { code: room.code });
+    // update host pending list
+    const hostState = toPublicState(room, room.ownerId);
+    io.to(room.ownerId).emit('roomUpdated', hostState);
+  });
+
+  // allow host to change variant at any time; if in-hand, applies next hand
+  socket.on('setVariant', ({ code, variant }) => {
+    const room = rooms.get((code || '').toUpperCase());
+    if (!room) return;
+    if (room.ownerId !== socket.id) return;
+    if (!ALLOWED_VARIANTS.includes(variant)) return;
     room.variant = variant;
+    broadcastRoom(room);
+  });
+
+  // 7-2 bounty toggle/amount (host only, anytime)
+  socket.on('setSevenTwoBounty', ({ code, enabled, amountCents }) => {
+    const room = rooms.get((code || '').toUpperCase());
+    if (!room) return;
+    if (room.ownerId !== socket.id) return;
+    const amt = Number(amountCents);
+    if (!Number.isFinite(amt) || amt < 0) return;
+    room.sevenTwoBounty = { enabled: !!enabled, amountCents: Math.round(amt) };
+    broadcastRoom(room);
+  });
+
+  // dealer chooses variant for this hand when in dealersChoice mode
+  socket.on('dealerChooseVariant', ({ code, variant }) => {
+    const room = rooms.get((code || '').toUpperCase());
+    if (!room) return;
+    if (room.variant !== 'dealersChoice') return;
+    if (room.stage !== 'chooseVariant') return;
+    if (!['holdem','omaha','5cardomaha'].includes(variant)) return;
+    const dealer = room.players[room.dealerIndex];
+    if (!dealer || dealer.socketId !== socket.id) return; // only dealer
+    beginHandWithVariant(room, variant, false);
     broadcastRoom(room);
   });
 
@@ -446,8 +579,14 @@ io.on('connection', (socket) => {
     if (!room) return;
     if (room.ownerId !== socket.id) return;
     if (room.players.length < 2) return socket.emit('errorMsg', 'Need at least 2 players');
-    beginHand(room);
-    broadcastRoom(room);
+    if (room.variant === 'dealersChoice') {
+      prepareNextDealer(room);
+      room.stage = 'chooseVariant';
+      broadcastRoom(room);
+    } else {
+      beginHandWithVariant(room, room.variant, true);
+      broadcastRoom(room);
+    }
   });
 
   socket.on('playerAction', ({ code, action, amount }) => {
@@ -509,8 +648,14 @@ io.on('connection', (socket) => {
     if (!room) return;
     if (room.ownerId !== socket.id) return;
     if (room.stage !== 'handOver') return;
-    beginHand(room);
-    broadcastRoom(room);
+    if (room.variant === 'dealersChoice') {
+      prepareNextDealer(room);
+      room.stage = 'chooseVariant';
+      broadcastRoom(room);
+    } else {
+      beginHandWithVariant(room, room.variant, true);
+      broadcastRoom(room);
+    }
   });
 
   // chat message
